@@ -149,8 +149,27 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
         Logger.warning("[Consumer] Missing or empty content field, dropping")
 
       {:error, {:no_url, ch}} ->
+        record_post_failed()
         Logger.error("[Consumer] No webhook URL for channel #{ch}, dropping")
     end
+  end
+
+  # Progress for `make stuck-check`. This bot has no queue and no schedule, so quiet is normal:
+  # a successful post is progress and clears the depth, and every failed post (Discord refused
+  # it, or no webhook URL exists for the channel) adds one to the depth. A webhook that starts
+  # failing after a success reads STUCK; one that has failed since boot has never made progress,
+  # so it reads LIVE, not STUCK. A bot with nothing to post reads idle. A malformed message is the
+  # sender's fault, not this bot's, so it counts as neither. The counter lives in the consumer
+  # process because `handle_send/2` runs inline in it.
+  defp record_post_ok do
+    Process.put(:post_failures, 0)
+    BotArmyLibraryRuntime.Progress.touch(:poster, queue_depth: 0)
+  end
+
+  defp record_post_failed do
+    failures = Process.get(:post_failures, 0) + 1
+    Process.put(:post_failures, failures)
+    BotArmyLibraryRuntime.Progress.depth(:poster, failures)
   end
 
   defp extract_send_fields(envelope) do
@@ -205,9 +224,11 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
 
     case poster.post(url, discord_payload) do
       {:ok, _} ->
+        record_post_ok()
         Logger.info("[Consumer] Posted to Discord ##{ch} for #{bot}")
 
       {:error, reason} ->
+        record_post_failed()
         Logger.error("[Consumer] Failed to post to Discord ##{ch}: #{inspect(reason)}")
     end
   end

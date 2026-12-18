@@ -70,6 +70,61 @@ defmodule BotArmyDiscordWebhookManager.ConsumerTest do
     end
   end
 
+  describe "progress" do
+    alias BotArmyLibraryRuntime.Progress
+
+    setup do
+      Progress.clear()
+      Process.delete(:post_failures)
+      on_exit(&Progress.clear/0)
+    end
+
+    defp poster_worker, do: (Progress.snapshot() || %{})["workers"]["poster"]
+
+    test "a posted message is progress with nothing waiting, and declares no cadence" do
+      send_message(%{"content" => "hi"})
+      worker = poster_worker()
+      assert worker["queue_depth"] == 0
+      assert worker["last_progress_at"]
+      refute Map.has_key?(worker, "cadence_seconds")
+    end
+
+    test "a failed post is not progress; it adds to the depth" do
+      Application.put_env(
+        :bot_army_discord_webhook_manager,
+        :poster_result,
+        {:error, {429, "slow"}}
+      )
+
+      send_message(%{"content" => "a"})
+      send_message(%{"content" => "b"})
+
+      assert Progress.snapshot() == nil
+      assert Process.get(:post_failures) == 2
+    end
+
+    test "failures show as waiting work once the bot has made progress, and a success clears them" do
+      send_message(%{"content" => "ok"})
+      Application.put_env(:bot_army_discord_webhook_manager, :poster_result, {:error, :timeout})
+      send_message(%{"content" => "a"})
+      send_message(%{"content" => "b"})
+      assert Progress.snapshot()["queue_depth"] == 2
+
+      Application.put_env(:bot_army_discord_webhook_manager, :poster_result, {:ok, 204})
+      send_message(%{"content" => "c"})
+      assert Progress.snapshot()["queue_depth"] == 0
+    end
+
+    test "a missing webhook URL counts as a failure; a message with no content does not" do
+      send_message(%{"content" => "ok"})
+      send_message(%{"content" => ""})
+      assert Progress.snapshot()["queue_depth"] == 0
+
+      send_message(%{"content" => "x", "channel" => "nowhere"})
+      assert Progress.snapshot()["queue_depth"] == 1
+    end
+  end
+
   test "a message with no content is dropped without posting" do
     send_message(%{"content" => ""})
     refute_received {:posted, _, _}
