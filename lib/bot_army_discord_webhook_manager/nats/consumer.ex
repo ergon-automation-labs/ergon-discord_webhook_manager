@@ -8,7 +8,8 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
         "bot_name": "dispatcher",
         "channel": "alerts",      -- optional; falls back to routing table
         "content": "...",         -- required
-        "username": "Dispatcher"  -- optional; shown as sender in Discord
+        "username": "Dispatcher",  -- optional; shown as sender in Discord
+        "image_url": "..."        -- optional; posts as a Discord embed image
       }
     }
 
@@ -134,7 +135,8 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
     end
   end
 
-  defp handle_send(msg, poster) do
+  @doc false
+  def handle_send(msg, poster) do
     with {:ok, envelope} <- Jason.decode(msg.body),
          {:ok, fields} <- extract_send_fields(envelope),
          {:ok, url} <- resolve_webhook_url(fields.channel) do
@@ -159,7 +161,16 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
       bot_name = Map.get(payload, "bot_name", "")
       channel = Map.get(payload, "channel") || WebhookConfig.channel_for_bot(bot_name)
       username = Map.get(payload, "username", bot_name)
-      {:ok, %{content: content, bot_name: bot_name, channel: channel, username: username}}
+      image_url = Map.get(payload, "image_url")
+
+      {:ok,
+       %{
+         content: content,
+         bot_name: bot_name,
+         channel: channel,
+         username: username,
+         image_url: image_url
+       }}
     else
       {:error, :missing_content}
     end
@@ -176,9 +187,21 @@ defmodule BotArmyDiscordWebhookManager.NATS.Consumer do
          content: content,
          username: username,
          channel: ch,
-         bot_name: bot
+         bot_name: bot,
+         image_url: image_url
        }) do
     discord_payload = %{"content" => content, "username" => username}
+
+    discord_payload =
+      if is_binary(image_url) and image_url != "" do
+        Map.put(
+          discord_payload,
+          "embeds",
+          [%{image: %{url: image_url}}]
+        )
+      else
+        discord_payload
+      end
 
     case poster.post(url, discord_payload) do
       {:ok, _} ->
