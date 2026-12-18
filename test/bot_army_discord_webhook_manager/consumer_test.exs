@@ -115,12 +115,21 @@ defmodule BotArmyDiscordWebhookManager.ConsumerTest do
       assert Progress.snapshot()["queue_depth"] == 0
     end
 
-    test "a missing webhook URL counts as a failure; a message with no content does not" do
+    test "a missing webhook URL and a message with no content are not waiting work" do
       send_message(%{"content" => "ok"})
       send_message(%{"content" => ""})
-      assert Progress.snapshot()["queue_depth"] == 0
-
       send_message(%{"content" => "x", "channel" => "nowhere"})
+
+      assert Progress.snapshot()["queue_depth"] == 0
+      assert Process.get(:post_failures) == 0
+    end
+
+    test "an unroutable post neither adds to a real failure count nor clears it" do
+      send_message(%{"content" => "ok"})
+      Application.put_env(:bot_army_discord_webhook_manager, :poster_result, {:error, :timeout})
+      send_message(%{"content" => "a"})
+      send_message(%{"content" => "x", "channel" => "nowhere"})
+
       assert Progress.snapshot()["queue_depth"] == 1
     end
   end
