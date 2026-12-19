@@ -14,11 +14,17 @@ defmodule BotArmyDiscordWebhookManager.DiscordPoster.Req do
   @behaviour BotArmyDiscordWebhookManager.DiscordPoster
 
   @impl true
-  def post(url, payload) do
-    case Req.post(url, json: payload) do
-      {:ok, %{status: status}} when status in 200..299 -> {:ok, status}
-      {:ok, %{status: status, body: body}} -> {:error, {status, body}}
-      {:error, reason} -> {:error, reason}
+  def post(url, payload, request \\ &Req.post/2) do
+    case request.(url, json: payload) do
+      {:error, %{reason: :closed}} -> classify(request.(url, json: payload))
+      other -> classify(other)
     end
   end
+
+  # A closed connection is retried once: it is a pooled connection Discord closed while idle,
+  # which fails before the request is sent, so a retry cannot post twice. A timeout is not
+  # retried, because the post may already have landed.
+  defp classify({:ok, %{status: status}}) when status in 200..299, do: {:ok, status}
+  defp classify({:ok, %{status: status, body: body}}), do: {:error, {status, body}}
+  defp classify({:error, reason}), do: {:error, reason}
 end
